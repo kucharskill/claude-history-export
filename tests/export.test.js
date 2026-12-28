@@ -226,3 +226,46 @@ test('the hook waits for a reply that reaches the file after the event', async t
   assert.deepEqual(await running, { code: 0, output: '' });
   assert.match(s.read(main), /Late reply/);
 });
+
+test('the hook ignores a matching reply from the previous turn and waits for a complete line', async t => {
+  const s = setup(t);
+  const reply = () => s.record('assistant', claude(text('OK')));
+  writeFileSync(s.file(main), lines([s.record('user', user('One')), reply(), s.record('user', user('Two'))]));
+  const running = s.start(['--hook'], stop(main, 'OK'));
+  await sleep(500);
+  appendFileSync(s.file(main), JSON.stringify(reply()));
+  await sleep(500);
+  appendFileSync(s.file(main), '\n');
+  assert.deepEqual(await running, { code: 0, output: '' });
+  assert.equal(s.read(main).match(/OK/g)?.length, 2);
+});
+
+test('late and growing outputs refresh session and subagent documents without new messages', t => {
+  const s = setup(t);
+  const records = lines([s.record('user', user('Read')),
+    s.record('assistant', claude(call('read', 'Read', {}))),
+    s.record('user', user([result('read', '<persisted-output>\nFull output saved to: /demo/big.txt\n')]))]);
+  const root = join(s.project, main);
+  mkdirSync(join(root, 'subagents'), { recursive: true });
+  writeFileSync(join(root, 'subagents', agent + '.jsonl'), records);
+  writeFileSync(s.file(main), records);
+  assert.equal(s.run().status, 0);
+  mkdirSync(join(root, 'tool-results'));
+  const file = join(root, 'tool-results', 'big.txt');
+  const check = (expected, rendered) => {
+    const { status, result, stderr } = s.run([main]);
+    assert.equal(status, 0, stderr);
+    assert.equal(result.rendered, rendered);
+    for (const id of [main, main + '.' + agent]) assert.ok(s.tools(id)[0].includes(expected));
+  };
+  writeFileSync(file, 'Partial');
+  check('Partial', 2);
+  appendFileSync(file, ' and complete');
+  check('Partial and complete', 2);
+  check('Partial and complete', 0);
+  writeFileSync(file, '');
+  check('Partial and complete', 0);
+  rmSync(file);
+  assert.equal(s.run(['--render']).status, 0);
+  assert.match(s.tools(main)[0], /Partial and complete/);
+});

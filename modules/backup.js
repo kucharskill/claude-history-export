@@ -26,10 +26,12 @@ export function backup({ id, last, render = false, chronological = false } = {})
       }
       stats.found = sources.length;
       for (const source of sources) {
+        let sessionUpdated = false;
         for (const file of [source, ...subagents(source)]) {
           try {
             const { changed, invalid } = importFile(db, file);
             if (changed) stats.updated++;
+            if (file === source) sessionUpdated = changed;
             stats.invalid_lines += invalid;
           } catch (e) {
             if (e.code === 'ERR_SQLITE_ERROR') throw e;
@@ -37,7 +39,7 @@ export function backup({ id, last, render = false, chronological = false } = {})
             stats.failed++;
           }
         }
-        importOutputs(db, source);
+        if (importOutputs(db, source) && !sessionUpdated) stats.updated++;
       }
     }
     if (id && !db.prepare('SELECT 1 FROM conversations WHERE id=?').get(id))

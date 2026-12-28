@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readNew, savedOutputs } from './source.js';
@@ -64,6 +64,10 @@ function open(dir) {
     CREATE TABLE IF NOT EXISTS outputs(
       session TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY(session, name)
     );
+    CREATE TABLE IF NOT EXISTS output_files(
+      session TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, modified REAL NOT NULL,
+      PRIMARY KEY(session, name)
+    );
     CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, position INTEGER NOT NULL, tail TEXT NOT NULL);
   `);
   return db;
@@ -114,8 +118,23 @@ export function importFile(db, source) {
 }
 
 export function importOutputs(db, source) {
-  const has = db.prepare('SELECT 1 FROM outputs WHERE session=? AND name=?');
-  for (const { name, path } of savedOutputs(source))
-    if (!has.get(source.id, name))
-      db.prepare('INSERT INTO outputs VALUES(?,?,?)').run(source.id, name, readFileSync(path, 'utf8'));
+  const previous = db.prepare('SELECT size, modified FROM output_files WHERE session=? AND name=?');
+  const save = db.prepare(`INSERT INTO outputs VALUES(?,?,?)
+    ON CONFLICT(session,name) DO UPDATE SET content=excluded.content
+    WHERE excluded.content <> outputs.content AND length(excluded.content) >= length(outputs.content)`);
+  const remember = db.prepare('INSERT OR REPLACE INTO output_files VALUES(?,?,?,?)');
+  let changed = false;
+  transaction(db, () => {
+    for (const { name, path } of savedOutputs(source)) {
+      const { size, mtimeMs } = statSync(path);
+      const old = previous.get(source.id, name);
+      if (old?.size === size && old.modified === mtimeMs) continue;
+      const content = readFileSync(path, 'utf8');
+      if (save.run(source.id, name, content).changes) changed = true;
+      remember.run(source.id, name, size, mtimeMs);
+    }
+    // Both the main session and its subagents can reference these files.
+    if (changed) db.prepare('UPDATE conversations SET revision=revision+1 WHERE session=?').run(source.id);
+  });
+  return changed;
 }

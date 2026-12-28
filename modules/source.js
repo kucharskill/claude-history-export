@@ -57,12 +57,19 @@ function includesReply(path, reply) {
   try {
     const { size } = fstatSync(fd);
     const length = Math.min(size, 1 << 20);
-    for (const line of read(fd, size - length, length).toString('utf8').split('\n').reverse()) {
+    const lines = read(fd, size - length, length).toString('utf8').split('\n');
+    lines.pop(); // readNew also waits for the terminating newline.
+    for (const line of lines.reverse()) {
       let record;
       try { record = JSON.parse(line); } catch { continue; }
-      if (record.type !== 'assistant' || !Array.isArray(record.message?.content)) continue;
-      if (record.message.content.some(part => part.type === 'text' && part.text.trim() && reply.endsWith(part.text.trim())))
-        return true;
+      // Older turns may end with precisely the same reply.
+      if (record?.type === 'user' || record?.attachment?.type === 'queued_command') return false;
+      if (record?.type !== 'assistant') continue;
+      const content = record.message?.content;
+      if (typeof content === 'string') return content.trim() === reply;
+      if (!Array.isArray(content)) return false;
+      const texts = content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text.trim()).filter(Boolean);
+      return texts.at(-1) === reply || texts.join('\n') === reply || texts.join('\n\n') === reply;
     }
     return false;
   } finally { closeSync(fd); }

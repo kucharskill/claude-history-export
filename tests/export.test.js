@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { dataDir } from '../modules/backup.js';
 
 const base = join(import.meta.dirname, '..', '.tmp');
@@ -18,13 +21,30 @@ function setup(t) {
   mkdirSync(project, { recursive: true });
   let count = 0;
   const env = { ...process.env, CLAUDE_CONFIG_DIR: join(dir, 'claude'), CLAUDE_HISTORY_DIR: join(dir, 'backup') };
+  const cli = join(base, '..', 'cli.js');
+  const data = join(dir, 'backup');
   return {
-    project,
+    project, data,
+    // Hold the lock that a running export uses.
+    hold() {
+      mkdirSync(data, { recursive: true });
+      const db = new DatabaseSync(join(data, 'process.lock.sqlite'));
+      db.exec('BEGIN IMMEDIATE');
+      return () => db.close();
+    },
+    async start(args, input) {
+      const child = spawn(process.execPath, [cli, ...args], { env, stdio: 'pipe', windowsHide: true });
+      child.stdin.end(input ?? '');
+      let output = '';
+      for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', part => output += part);
+      const [code] = await once(child, 'close');
+      return { code, output };
+    },
     file: id => join(project, id + '.jsonl'),
     record: (type, fields, session = main) => ({ type, uuid: 'entry-' + ++count, sessionId: session, cwd: 'C:\\demo',
       timestamp: new Date(Date.UTC(2026, 0, 1, 12, count)).toISOString(), ...fields }),
     run(args = [], input) {
-      const { status, stdout, stderr } = spawnSync(process.execPath, [join(base, '..', 'cli.js'), ...args], { env, input, encoding: 'utf8' });
+      const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { env, input, encoding: 'utf8' });
       return { status, stdout, stderr, result: stdout.startsWith('{') ? JSON.parse(stdout) : null };
     },
     read: (id, folder = 'md') => readFileSync(join(dir, 'backup', 'exports', 'history', folder, id + '.md'), 'utf8'),
@@ -153,4 +173,56 @@ test('uses the data folder of each system unless another one is set', () => {
   assert.equal(at('linux', {}), 'home/.local/share/claude-history');
   assert.equal(at('linux', { XDG_DATA_HOME: 'data' }), 'data/claude-history');
   assert.equal(at('win32', { CLAUDE_HISTORY_DIR: 'custom' }), 'custom');
+});
+
+const stop = (id, reply) => JSON.stringify({ hook_event_name: 'Stop', session_id: id, last_assistant_message: reply });
+
+test('one export per conversation waits, repeated events end silently and other conversations keep their place', async t => {
+  const s = setup(t);
+  writeFileSync(s.file(main), lines([s.record('user', user('One'))]));
+  writeFileSync(s.file(fork), lines([s.record('user', user('Other'), fork)]));
+  const release = s.hold();
+  const pending = [], results = [];
+  try {
+    for (const id of [main, main, main, main, fork, fork])
+      pending.push(s.start(['--hook'], stop(id)).then(result => results.push(result)));
+    while (results.length < 4) await sleep(20);
+    // One export of each conversation still waits for the running one.
+    await sleep(500);
+    assert.equal(results.length, 4);
+    assert.ok(results.every(r => r.code === 0 && r.output === ''));
+    assert.ok(!existsSync(join(s.data, 'history.sqlite')));
+    const manual = await s.start([main]);
+    assert.equal(manual.code, 2);
+    assert.match(manual.output, /already waiting/);
+    appendFileSync(s.file(main), lines([s.record('assistant', claude(text('Added while waiting')))]));
+  } finally { release(); }
+  await Promise.all(pending);
+  assert.ok(results.every(r => r.code === 0 && r.output === ''));
+  assert.match(s.read(main), /Added while waiting/);
+  assert.match(s.read(fork), /Other/);
+});
+
+test('many conversations finishing together leave a complete database', async t => {
+  const s = setup(t);
+  const ids = Array.from({ length: 8 }, (_, i) => String(i).repeat(8) + '-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  for (const id of ids) writeFileSync(s.file(id), lines([s.record('user', user('Question ' + id), id)]));
+  const results = await Promise.all(ids.map(id => s.start(['--hook'], stop(id))));
+  assert.ok(results.every(r => r.code === 0 && r.output === ''), JSON.stringify(results));
+  for (const id of ids) assert.match(s.read(id), new RegExp('Question ' + id));
+  const db = new DatabaseSync(join(s.data, 'history.sqlite'), { readOnly: true });
+  try {
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM conversations').get().n, ids.length);
+  } finally { db.close(); }
+});
+
+test('the hook waits for a reply that reaches the file after the event', async t => {
+  const s = setup(t);
+  writeFileSync(s.file(main), lines([s.record('user', user('One'))]));
+  const running = s.start(['--hook'], stop(main, 'Late reply'));
+  await sleep(700);
+  appendFileSync(s.file(main), lines([s.record('assistant', claude(text('Late reply')))]));
+  assert.deepEqual(await running, { code: 0, output: '' });
+  assert.match(s.read(main), /Late reply/);
 });

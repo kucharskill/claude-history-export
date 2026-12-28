@@ -45,5 +45,5 @@ export function backup({ id, last, render = false, chronological = false } = {})
     renderAll(db, root, { ids, force: render, chronological, stats });
     const folder = join(root, 'history', chronological ? 'chronological' : 'md');
     return { root, markdown: id ? join(folder, id + '.md') : join(root, 'toc.md'), ...stats };
-  });
+  }, id);
 }

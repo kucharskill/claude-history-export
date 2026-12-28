@@ -12,12 +12,36 @@ export function transaction(db, work) {
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
-// The OS releases this lock if the process dies, even when the file remains.
-export function locked(dir, work) {
+export class DuplicateError extends Error {}
+
+// Only one export runs at a time, and each conversation can have one more
+// waiting. The OS releases both locks if the process dies. Keep the files so
+// that all processes lock the same ones.
+export function locked(dir, work, id) {
+  if (!id) return exclusive(dir, work);
+  const locks = join(dir, 'locks');
+  mkdirSync(locks, { recursive: true, mode: 0o700 });
+  const reservation = new DatabaseSync(join(locks, id + '.sqlite'));
+  try {
+    try { reservation.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE'); }
+    catch (e) {
+      if (!/database is locked/.test(e.message)) throw e;
+      throw new DuplicateError('An export of this conversation is already waiting.');
+    }
+    return exclusive(dir, db => {
+      // Reopen the waiting slot before reading anything, so that an event
+      // arriving during this export gets its own pass.
+      reservation.exec('ROLLBACK');
+      return work(db);
+    });
+  } finally { reservation.close(); }
+}
+
+function exclusive(dir, work) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const guard = new DatabaseSync(join(dir, 'process.lock.sqlite'));
   try {
-    guard.exec('PRAGMA busy_timeout = 600000; BEGIN IMMEDIATE');
+    guard.exec('PRAGMA busy_timeout = 3600000; BEGIN IMMEDIATE');
     const db = open(dir);
     try { return work(db); }
     finally { db.close(); }

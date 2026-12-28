@@ -52,6 +52,31 @@ export function* savedOutputs({ path }) {
     if (file.isFile() && /\.(?:txt|json|md)$/i.test(file.name)) yield { name: file.name, path: join(dir, file.name) };
 }
 
+function includesReply(path, reply) {
+  const fd = openSync(path, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    const length = Math.min(size, 1 << 20);
+    for (const line of read(fd, size - length, length).toString('utf8').split('\n').reverse()) {
+      let record;
+      try { record = JSON.parse(line); } catch { continue; }
+      if (record.type !== 'assistant' || !Array.isArray(record.message?.content)) continue;
+      if (record.message.content.some(part => part.type === 'text' && part.text.trim() && reply.endsWith(part.text.trim())))
+        return true;
+    }
+    return false;
+  } finally { closeSync(fd); }
+}
+
+// Claude Code writes the file in the background, so the last reply can appear
+// shortly after the Stop event. Wait for it, but never for long.
+export function waitForReply(id, reply, limit = 10000) {
+  const path = conversations(projectsDir()).find(source => source.id === id)?.path;
+  if (!path || typeof reply !== 'string' || !reply.trim()) return;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (const end = Date.now() + limit; Date.now() < end && !includesReply(path, reply.trim());) Atomics.wait(pause, 0, 0, 200);
+}
+
 const tailSize = 1024;
 
 function read(fd, start, length) {

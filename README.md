@@ -48,7 +48,8 @@ Add a `Stop` hook to `~/.claude/settings.json`.
           {
             "type": "command",
             "command": "npx -y --prefer-online claude-history-export@latest --hook",
-            "async": true
+            "async": true,
+            "timeout": 3600
           }
         ]
       }
@@ -57,7 +58,7 @@ Add a `Stop` hook to `~/.claude/settings.json`.
 }
 ```
 
-The hook updates only the current conversation and prints nothing on success.
+The hook runs in the background, updates only the current conversation and prints nothing on success. Several conversations can end a turn at the same time. Their exports run one after another, and each conversation has at most one export waiting. That export includes everything saved before it starts.
 
 ## Find your files
 

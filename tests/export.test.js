@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { dataDir } from '../modules/backup.js';
 
 const base = join(import.meta.dirname, '..', '.tmp');
 const main = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -143,4 +144,13 @@ test('hook exports one session silently and never exits with code 2', t => {
     assert.equal(s.run(['--hook'], input).status, 1);
   assert.equal(s.run(['--last', '0']).status, 1);
   assert.equal(s.run(['cccccccc-cccc-4ccc-8ccc-cccccccccccc']).status, 1);
+});
+
+test('uses the data folder of each system unless another one is set', () => {
+  const at = (platform, env) => dataDir({ platform, env }, 'home').replaceAll('\\', '/');
+  assert.equal(at('win32', { LOCALAPPDATA: 'local' }), 'local/claude-history/Data');
+  assert.equal(at('darwin', {}), 'home/Library/Application Support/claude-history');
+  assert.equal(at('linux', {}), 'home/.local/share/claude-history');
+  assert.equal(at('linux', { XDG_DATA_HOME: 'data' }), 'data/claude-history');
+  assert.equal(at('win32', { CLAUDE_HISTORY_DIR: 'custom' }), 'custom');
 });

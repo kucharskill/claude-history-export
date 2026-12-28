@@ -20,7 +20,7 @@ Save local Claude Code conversations in SQLite and export them to Markdown.
   --version        Show the version.
 
 Prints JSON with the Markdown path and statistics.
-CLAUDE_HISTORY_DIR changes the backup folder (default: ~/.claude-history).
+CLAUDE_HISTORY_DIR changes the backup folder.
 CLAUDE_CONFIG_DIR is respected when locating Claude Code files.`;
 
 function stopSession() {

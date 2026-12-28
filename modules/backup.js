@@ -4,7 +4,13 @@ import { renderAll } from './markdown.js';
 import { conversations, projectsDir, subagents } from './source.js';
 import { importFile, importOutputs, locked } from './store.js';
 
-export const dataDir = () => process.env.CLAUDE_HISTORY_DIR || join(homedir(), '.claude-history');
+// Follow the usual application data folder of each system.
+export function dataDir({ env, platform } = process, home = homedir()) {
+  if (env.CLAUDE_HISTORY_DIR) return env.CLAUDE_HISTORY_DIR;
+  if (platform === 'win32') return join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'claude-history', 'Data');
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'claude-history');
+  return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'claude-history');
+}
 
 export function backup({ id, last, render = false, chronological = false } = {}) {
   const dir = dataDir(), root = join(dir, 'exports');

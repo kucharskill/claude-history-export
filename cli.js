@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { backup } from './modules/backup.js';
 import { validId } from './modules/source.js';
 import pkg from './package.json' with { type: 'json' };
+
+// Node.js 22 warns about its built-in SQLite. Load it after hiding that one
+// message so that hooks stay silent.
+const { emitWarning } = process;
+process.emitWarning = (warning, ...rest) => {
+  if (!String(warning).startsWith('SQLite is an experimental feature')) emitWarning.call(process, warning, ...rest);
+};
+const { backup } = await import('./modules/backup.js');
 
 const help = `Usage: ${pkg.name} [SESSION-ID] [options]
 Save local Claude Code conversations in SQLite and export them to Markdown.

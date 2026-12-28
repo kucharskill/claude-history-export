@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 export const name = "claude-history-export";
 export const repository = "kucharskill/claude-history-export";
 export const reserved = "0.1.0";
-// The initial local prototype predates public packaging and has private metadata.
-export const baseline = "86468f93a6d2c7cb10f90b8ceb5de8919026bcb5";
+// Earlier commits prepare the package and are not released on their own.
+export const baseline = "0322fe09a7727833e3069334b9c1137bb90aabc1";
 
 function nextVersion(previous, message) {
   const values = message.split(/\r?\n/).filter((line) => line.startsWith("Release-Bump:"));
